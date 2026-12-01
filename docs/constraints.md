@@ -205,3 +205,24 @@ use the [CFET layer grid](../examples/cfet_sram/reference.layer): M0 tracks at
 Export with `CFETLayout` in `cpcell.gds.gds_CFET_SH`. See the
 [CFET 6T example](../examples/cfet_sram/README.md) for the generated bitcell
 and its downstream DRC, LVS and array checks.
+
+## CFET thin bitcell contract
+
+The thin CFET bitcell is not a `layout_profile` of the single-height solver.
+`cpcell.tech.cfet_thin.CfetThinProblem` takes a fixed placement of `band`
+(0 or 1), `slot` (0 or 1) and `flip` per expanded transistor, plus `ports`
+with `name`, `net`, `side`, `layer` and `track`, and routes it with
+`BandRouter`. It rejects, before any model is built:
+
+- stacked devices with different gate nets, a gate without a device in one of
+  the bands, and two devices in one tier, band and slot;
+- neighbours that disagree on a shared diffusion, stacked source/drains on
+  different signal nets, a supply terminal on the wrong tier's rail or off a
+  shared cell edge, and an internal net on a shared edge contact;
+- ports on nets that are not signal I/Os, on unknown tracks, or sharing a node.
+
+Gate cuts follow from the placement: between the bands where a gate's nets
+differ, and on the top or bottom edge for a gate net that is not a cell I/O.
+`supply` is `"backside"` (VDD rail through the cell, 240 nm high) or
+`"frontside"` (VDD on M1 up the shared edge columns, as fixed metal the routes
+must clear). See the [CFET thin 6T example](../examples/cfet_thin/README.md).
