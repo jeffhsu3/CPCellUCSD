@@ -21,7 +21,7 @@ from ortools.sat.python import cp_model
 # custom
 import cpcell.utility.config as config
 from cpcell.tech.tech import FinFET_Tech
-from cpcell.tech import gt2n_logic
+from cpcell.tech import cfet_sram, gt2n_logic
 from cpcell.utility.entity import Circuit, LayerStack, Model, PinType
 from cpcell.solve.CPLOG import LoggingCpModel
 from cpcell.solve.graph import LayeredGridGraph
@@ -69,10 +69,13 @@ class FinFET:
                 raise ValueError(f"{option}.value must be a boolean")
             setattr(self.fin_tech, option, value)
         self.fin_tech.layout_profile = self.cell_config.get("layout_profile", {"value": "default"})["value"]
-        if self.fin_tech.layout_profile not in ("default", "gt2n_sram", "gt2n_logic"):
-            raise ValueError("layout_profile must be default, gt2n_sram or gt2n_logic")
+        if self.fin_tech.layout_profile not in ("default", "gt2n_sram", "gt2n_logic", "cfet_sram"):
+            raise ValueError("layout_profile must be default, gt2n_sram, gt2n_logic or cfet_sram")
         if self.fin_tech.layout_profile == "gt2n_logic":
             self.cell_config = gt2n_logic.prepare_config(self.cell_config, self.fin_tech, circuit)
+        self.cfet = self.fin_tech.layout_profile == "cfet_sram"
+        if self.cfet:
+            self.cell_config = cfet_sram.prepare_config(self.cell_config, self.fin_tech, circuit)
         p_count = circuit.num_pmos_transistors()
         n_count = circuit.num_nmos_transistors()
         if p_count != n_count:
@@ -131,7 +134,7 @@ class FinFET:
         self._init_tech()
         self._init_CP_domain()  # this is special to CP model
         constraints.read_options(self)
-        if self.placement_constraints or self.boundary_ports or self.fin_tech.layout_profile == "gt2n_logic":
+        if self.placement_constraints or self.boundary_ports or self.cfet or self.fin_tech.layout_profile == "gt2n_logic":
             # User constraints distinguish placements that legacy symmetry
             # heuristics otherwise consider interchangeable.
             self.use_break_symmetry = False
@@ -727,7 +730,7 @@ class FinFET:
 
     def _routing_constraints(self):
         # ^ prohibit routing to touch left cell boundaries
-        if self.boundary_ports or not (self._is_1_to_1_gr() and self.circuit.subckt_name.lower()):
+        if self.boundary_ports or self.cfet or not (self._is_1_to_1_gr() and self.circuit.subckt_name.lower()):
             absl_logging.info(f"Prohibiting routing to left cell boundaries ...")
             routing.prohibit_routing_to_left_cell_boundaries(self)
 
@@ -751,7 +754,11 @@ class FinFET:
 
         # ^ enforce that gate cut is continous and is at least X CPP long
         self.gate_share_at_col_vars = OrderedDict()  # ci -> gate_share_vars
-        routing.bind_gate_sharing_to_columns(self, db_as_gs=True)
+        if self.cfet:
+            # One gate conductor through both tiers: no cut, no sharing choice.
+            cfet_sram.bind_gate_columns(self)
+        else:
+            routing.bind_gate_sharing_to_columns(self, db_as_gs=True)
         if self.fin_tech.layout_profile == "gt2n_logic":
             gt2n_logic.constrain_gate_columns(self)
 
@@ -761,9 +768,16 @@ class FinFET:
         routing.gate_cut_window(self)
 
         # ^ If a db is placed at col, then no net arc and no net edge can use the immediate right gate col
-        routing.prohibit_pc_routing_in_diffusion_break_cols(self)
-        if not self.fin_tech.enforce_diffusion_alignment:
-            routing.restrict_pc_to_device_terminals(self)
+        if self.cfet:
+            # A gate empty in one tier is still one conductor through both;
+            # the terminal rule below closes gates empty in both tiers.
+            cfet_sram.restrict_pc_to_device_terminals(self)
+            cfet_sram.separate_landings(self)
+            cfet_sram.constrain_abutment(self)
+        else:
+            routing.prohibit_pc_routing_in_diffusion_break_cols(self)
+            if not self.fin_tech.enforce_diffusion_alignment:
+                routing.restrict_pc_to_device_terminals(self)
 
         # ^ enforce that if gate cut, then CA must pick up at the top or bottom
         routing.enforce_CA_pickup_for_gate_cut(self)

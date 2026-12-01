@@ -31,16 +31,16 @@ def init():
         OUTPUT_NET_NAMES = data.keys()
 
 def generate_config(track, tech, height_config, circuit_names, output_dir, *, layout_profile="default"):
-    if layout_profile not in ("default", "gt2n_sram", "gt2n_logic"):
+    if layout_profile not in ("default", "gt2n_sram", "gt2n_logic", "cfet_sram"):
         raise ValueError("Unknown layout_profile")
-    if layout_profile == "gt2n_logic" and (track, tech, height_config) != (4, "FinFET", "SH"):
-        raise ValueError("gt2n_logic requires track=4, tech=FinFET, height_config=SH")
+    if layout_profile in ("gt2n_logic", "cfet_sram") and (track, tech, height_config) != (4, "FinFET", "SH"):
+        raise ValueError(f"{layout_profile} requires track=4, tech=FinFET, height_config=SH")
     config_dir = Path(output_dir) / "config"
     config_dir.mkdir(parents=True, exist_ok=True)
     # FinFET, SH, 4T
     CONFIG_TEMPLATE = {
         "layout_profile": {
-            "value": layout_profile, "info": "Layout profile: default, gt2n_sram or gt2n_logic; gt2n_logic enforces its technology contract in the solver"
+            "value": layout_profile, "info": "Layout profile: default, gt2n_sram, gt2n_logic or cfet_sram; gt2n_logic and cfet_sram enforce their technology contract in the solver"
         },
         "routing_layers": {
             "value": ["M0", "M1", "M2"], "info": "Metals available to the router"
@@ -201,9 +201,9 @@ def generate_config(track, tech, height_config, circuit_names, output_dir, *, la
         }
     }
 
-    if layout_profile == "gt2n_logic":
-        from cpcell.tech.gt2n_logic import config_defaults
-        for key, value in config_defaults().items():
+    if layout_profile in ("gt2n_logic", "cfet_sram"):
+        from importlib import import_module
+        for key, value in import_module(f"cpcell.tech.{layout_profile}").config_defaults().items():
             CONFIG_TEMPLATE[key]["value"] = value
 
     for cir in circuit_names:
@@ -276,7 +276,7 @@ def main(args=None):
     parser.add_argument(
         "--layout_profile",
         default="default",
-        choices=("default", "gt2n_sram", "gt2n_logic"),
+        choices=("default", "gt2n_sram", "gt2n_logic", "cfet_sram"),
         help="Select technology-specific configuration defaults.",
     )
     parser.add_argument(

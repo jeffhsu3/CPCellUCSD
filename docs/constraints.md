@@ -179,3 +179,29 @@ technology object or the source JSON.
 This contract covers the supported logic frame. Physical width/VT selection
 still occurs at export, using a uniform sheet width, and external DRC/LVS
 remains necessary.
+
+## CFET bitcell technology contract
+
+`layout_profile: "cfet_sram"` reads the two device bands as the tiers of a
+CFET: NMOS (PC rows 0–1) stacked over PMOS (rows 2–3) under shared gates in one
+120 nm row. Generate its configuration with `layout_profile="cfet_sram"` and
+use the [CFET layer grid](../examples/cfet_sram/reference.layer): M0 tracks at
+`[14, 42, 72, 96]` nm and M1 on the source/drain columns. The core enforces:
+
+- Diffusion contacts on row 1 for the top tier and rows 2/3 for the bottom
+  tier; gate contacts on rows 0/2/3. Explicit `contact_rows` must be nonempty
+  subsets. A PC edge between rows 1 and 2 of a source/drain column joins the
+  tiers and requires the net in both.
+- One gate conductor per column. Stacked devices must share their gate net; a
+  gate occupied in one tier only remains routable on every legal row. The
+  planar gate-cut and diffusion-break gate rules do not apply.
+- Routing on M0 and M1 only, with unequal rows and independent tier placement.
+  NMOS power terminals must be VSS and PMOS power terminals VDD.
+- Mirrored abutment: different nets on one track keep the drawn end spacing
+  between any occupied nodes (doubled-nm centre distances M0=82, M1=80), M0
+  stays off the left edge gate and M1 off the lowest track unless it is a
+  boundary port, and ports of one net on opposite edges share a track.
+
+Export with `CFETLayout` in `cpcell.gds.gds_CFET_SH`. See the
+[CFET 6T example](../examples/cfet_sram/README.md) for the generated bitcell
+and its downstream DRC, LVS and array checks.

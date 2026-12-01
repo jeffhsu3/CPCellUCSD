@@ -1,0 +1,84 @@
+{
+  "PC": {
+    "layer_type": "metal",
+    "layer_number": 3,
+    "layer_name": "PC",
+    "direction": "V",
+    "offset": 0.0,
+    "pitch": 42.0,
+    "width": 14.0,
+    "info": "CFET GATE shared by both tiers; rows 0-1 are the top tier (NMOS), rows 2-3 the bottom tier (PMOS)"
+  },
+  "CA": {
+    "layer_type": "via",
+    "layer_number": 12,
+    "layer_name": "CA",
+    "upper_layer": "M0",
+    "lower_layer": "PC",
+    "vertical_enclosure": 0.0,
+    "horizontal_enclosure": 0.0,
+    "info": "Exporter selects VG, VSD (top tier) or VSDB (bottom tier)"
+  },
+  "M0": {
+    "layer_type": "metal",
+    "layer_number": 20,
+    "layer_name": "M0",
+    "direction": "H",
+    "offset": 0.0,
+    "pitch": 24.0,
+    "width": 12.0,
+    "info": "M0 tracks A, B, C, D of the 120 nm CFET row",
+    "tracks": [
+      14,
+      42,
+      72,
+      96
+    ]
+  },
+  "V0": {
+    "layer_type": "via",
+    "layer_number": 22,
+    "layer_name": "V0",
+    "upper_layer": "M1",
+    "lower_layer": "M0",
+    "vertical_enclosure": 0.0,
+    "horizontal_enclosure": 0.0,
+    "info": "V0"
+  },
+  "M1": {
+    "layer_type": "metal",
+    "layer_number": 25,
+    "layer_name": "M1",
+    "direction": "V",
+    "offset": 21.0,
+    "pitch": 42.0,
+    "width": 14.0,
+    "info": "M1 over the source/drain columns"
+  },
+  "V1": {
+    "layer_type": "via",
+    "layer_number": 27,
+    "layer_name": "V1",
+    "upper_layer": "M2",
+    "lower_layer": "M1",
+    "vertical_enclosure": 0.0,
+    "horizontal_enclosure": 0.0,
+    "info": "V1 (unused by the cfet_sram profile)"
+  },
+  "M2": {
+    "layer_type": "metal",
+    "layer_number": 30,
+    "layer_name": "M2",
+    "direction": "H",
+    "offset": 0.0,
+    "pitch": 24.0,
+    "width": 12.0,
+    "info": "M2 (unused by the cfet_sram profile)",
+    "tracks": [
+      14,
+      42,
+      72,
+      96
+    ]
+  }
+}

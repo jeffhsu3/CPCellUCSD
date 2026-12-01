@@ -327,6 +327,12 @@ The n31/p31, n13/p13, and n31/p13 variants reproduce 84 × 292/288 nm footprints
 pass cell/array LVS and nominal SPICE checks, and match reference DRC findings.
 Run `.venv/bin/python examples/gt2n_thin/reproduce.py` to generate them.
 
+The [CFET 6T example](examples/cfet_sram/README.md) uses the `cfet_sram`
+profile: NMOS stacked over PMOS in a 210 × 120 nm bitcell with tier-aware
+contacts, per-tier split gates and array abutment rules. Run
+`.venv/bin/python examples/cfet_sram/reproduce.py`; `chipforge_cfet` tiles the
+result into arrays and runs its DRC and LVS decks on it.
+
 The [GT2N NAND4 example](examples/gt2n_logic/README.md) demonstrates automatic
 placement/routing in a 144 nm row and W13/W31 export from a shared solution.
 Run `.venv/bin/python examples/gt2n_logic/reproduce.py --widths 31 13`; results
