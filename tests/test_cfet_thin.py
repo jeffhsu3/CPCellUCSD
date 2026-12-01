@@ -287,7 +287,7 @@ def test_pmos_access_devices_split_the_gate_in_the_top_tier(tmp_path):
         assert problem.schematic().count("pmos_lvt W=0.013u") == 4
 
 
-def test_cli_works_outside_repo_and_reports_unverified_generation(tmp_path):
+def reproduce(tmp_path, *arguments):
     output = tmp_path / "new" / "results"
     subprocess.run(
         [
@@ -295,8 +295,7 @@ def test_cli_works_outside_repo_and_reports_unverified_generation(tmp_path):
             str(ROOT / "examples/cfet_thin/reproduce.py"),
             "--output-dir",
             str(output),
-            "--flavors",
-            "n31p13_svt",
+            *arguments,
         ],
         cwd=tmp_path,
         check=True,
@@ -306,14 +305,30 @@ def test_cli_works_outside_repo_and_reports_unverified_generation(tmp_path):
     report = json.loads((output / "report.json").read_text())
     assert report["status"] == "passed"
     assert report["verification_status"] == report["spice_status"] == "not_run"
-    cells = report["cells"]
+    for name, cell in report["cells"].items():
+        assert Path(cell["gds"]).is_file()
+        assert (output / name / "solution.json").is_file()
+    return report["cells"]
+
+
+def test_cli_works_outside_repo_and_defaults_to_frontside_vdd(tmp_path):
+    cells = reproduce(tmp_path)
+    assert {name: cell["footprint_nm"] for name, cell in cells.items()} == {
+        "cfet_sram_6t_thin_fs_n31p31_lvt": [84, 200],
+        "cfet_sram_6t_thin_fs_n13p13_lvt": [84, 164],
+    }
+    assert load_design()["supply"] == "frontside"
+
+
+def test_cli_selects_flavors_and_supplies(tmp_path):
+    cells = reproduce(
+        tmp_path, "--flavors", "n31p13_svt", "--supplies", "backside", "frontside"
+    )
     assert {name: cell["footprint_nm"] for name, cell in cells.items()} == {
         "cfet_sram_6t_thin_n31p13_svt": [84, 240],
         "cfet_sram_6t_thin_fs_n31p13_svt": [84, 200],
     }
     for name, cell in cells.items():
-        assert Path(cell["gds"]).is_file()
-        assert (output / name / "solution.json").is_file()
         layout = db.Layout()
         layout.read(cell["gds"])
         assert not region(layout, layout.cell(name), "SVT").is_empty()

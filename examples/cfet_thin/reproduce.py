@@ -33,7 +33,7 @@ FLAVOR = re.compile(
 )
 
 
-def load_design(flavor="n31p31_lvt", supply="backside", netlist=None, name=None):
+def load_design(flavor="n31p31_lvt", supply="frontside", netlist=None, name=None):
     """The design of ``reference.cdl`` (or ``netlist``, with the same device
     names) under ``constraints.json``: flavor ``n<top>p<bottom>_<vt>``, 13 or
     31 nm sheets per tier.  ``name`` replaces the bitcell's name."""
@@ -58,15 +58,16 @@ def main(argv=None):
     parser.add_argument(
         "--flavors",
         nargs="+",
-        default=["n31p31_lvt", "n13p13_lvt", "n31p13_svt"],
+        default=["n31p31_lvt", "n13p13_lvt"],
         help="n<top>p<bottom>_<vt>, sheets 13 or 31 nm",
     )
     parser.add_argument(
         "--supplies",
         nargs="+",
         choices=SUPPLIES,
-        default=list(SUPPLIES),
-        help="VDD on a backside rail through the cell, or on M1 (smaller)",
+        default=["frontside"],
+        help="VDD on M1 up the shared edge columns, or on a backside rail "
+        "through the cell (taller)",
     )
     parser.add_argument("--timeout", type=float, default=30)
     args = parser.parse_args(argv)

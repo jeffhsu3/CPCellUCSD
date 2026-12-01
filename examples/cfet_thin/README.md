@@ -1,17 +1,17 @@
 # Route the CFET thin 6T bitcell with CPCell
 
 This example generates the **thin** CFET 6T of `chipforge_cfet`
-(`cfet_sram_6t_thin_<flavor>` and `cfet_sram_6t_thin_fs_<flavor>`): two gate
-pitches wide, two bands of stacked devices high, each gate cut between the
-bands. It is the CFET counterpart of the [GT2N thin 6T](../gt2n_thin/README.md):
-stacking the PMOS under the NMOS folds that cell's four bands into two.
+(`cfet_sram_6t_thin_fs_<flavor>`): two gate pitches wide, two bands of stacked
+devices high, each gate cut between the bands, VDD on M1. It is the CFET
+counterpart of the [GT2N thin 6T](../gt2n_thin/README.md): stacking the PMOS
+under the NMOS folds that cell's four bands into two.
 
 | Cell | Footprint | Area | vs. row cell |
 | --- | --- | --- | --- |
 | Row 6T (`examples/cfet_sram`) | 210 × 120 nm | 0.0252 µm² | |
-| Thin, backside VDD rail | 84 × 240 nm | 0.0202 µm² | −20% |
-| Thin, frontside VDD (a 31 nm tier) | 84 × 200 nm | 0.0168 µm² | −33% |
-| Thin, frontside VDD (13 nm tiers) | 84 × 164 nm | 0.0138 µm² | −45% |
+| Thin, 31 nm sheets | 84 × 200 nm | 0.0168 µm² | −33% |
+| Thin, 13 nm sheets | 84 × 164 nm | 0.0138 µm² | −45% |
+| Thin, backside VDD rail (`cfet_sram_6t_thin_<flavor>`) | 84 × 240 nm | 0.0202 µm² | −20% |
 
 `cpcell.tech.cfet_thin.CfetThinProblem` builds the devices from the CDL and a
 fixed placement, derives the gate cuts and the shared gate and contact
@@ -56,10 +56,11 @@ From the CPCellUCSD repository root:
 
 Outputs default to `build/cfet_thin/<cell name>/`: `solution.json`,
 `cpcell.gds` and `cpcell.cdl`, plus `report.json` (status and input hashes;
-verification is `not_run` here). `--flavors n31p31_lvt n31p13_svt` selects
+verification is `not_run` here). The default is frontside VDD with 31 nm and
+with 13 nm sheets (`n31p31_lvt`, `n13p13_lvt`). `--flavors n31p13_svt` selects
 flavors `n<top>p<bottom>_<vt>` with 13 or 31 nm sheets per tier, and
-`--supplies backside frontside` the VDD variants. Each solve is OPTIMAL in
-well under a second.
+`--supplies frontside backside` adds the backside-rail variant. Each solve is
+OPTIMAL in well under a second.
 
 ## DRC, LVS and arrays
 
@@ -68,9 +69,8 @@ generated cell in place of its hand-drawn one:
 
 ```bash
 cd ../chipforge_cfet
-uv run cfet-sram-compiler --architecture thin --supply frontside \
-  --rows 16 --columns 8 --verify --bitcells \
-  ../CPCellUCSD/build/cfet_thin/cfet_sram_6t_thin_fs_n31p31_lvt/cpcell.gds
+uv run cfet-sram-compiler --architecture thin --rows 16 --columns 8 --verify \
+  --bitcells ../CPCellUCSD/build/cfet_thin/cfet_sram_6t_thin_fs_n31p31_lvt/cpcell.gds
 ```
 
 LVS compares against that project's hand-written schematic, not the CDL
@@ -105,14 +105,15 @@ storage node in the gap.
   reach its strap track. A tier with one device in a band ends under the
   other gate inside a tier dummy (DUMMY_B or DUMMY_T).
 - **Supplies.** VSS and VDD never route. A top bar drops to a rail on the cell
-  edge. `supply="backside"` raises a bottom bar to a VDD rail through the
-  middle of the cell; three rails 120 nm apart fix the height at 240 nm.
-  `supply="frontside"` instead takes VDD through a VSDB and V0 to M1 on the
-  shared edge column. That is fixed metal: candidates that would violate
-  spacing to it are removed, which leaves the routes the M1 track at x=42 nm.
-  The height is then set by the bands (each ends 26 nm plus the wider sheet
-  from its edge) and an 86 nm gap between them for the two cuts, the two
-  strap tracks and the 20 nm between their contact bars.
+  edge. `supply="frontside"`, the default, takes VDD from a bottom bar
+  through a VSDB and V0 to M1 on the shared edge column. That is fixed metal:
+  candidates that would violate spacing to it are removed, which leaves the
+  routes the M1 track at x=42 nm. The height is set by the bands (each ends
+  26 nm plus the wider sheet from its edge) and an 86 nm gap between them for
+  the two cuts, the two strap tracks and the 20 nm between their contact
+  bars. `supply="backside"` instead raises the bottom bar to a VDD rail
+  through the middle of the cell; three rails 120 nm apart fix the height at
+  240 nm.
 - **Abutment.** The cell tiles mirrored in both directions. A routing node on
   the left or right edge belongs to the net with a port at that node, one on
   the bottom or top edge to a net with a port on that edge, and a signal on a

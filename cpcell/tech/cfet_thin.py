@@ -13,9 +13,9 @@ What the CFET changes from the planar ``gt2n_thin`` adapter:
   bar takes a VSDB, a deep via that must clear the top tier's sheets and bars.
   Stacked bars on one signal net are one conductor, joined by a VMERGE.  VSS
   drops from a top bar to the rail on the cell edge.  VDD rises from a bottom
-  bar to a rail through the middle of the cell (``supply="backside"``) or to
-  M1 on the shared edge column (``"frontside"``), which is fixed metal the
-  routes must clear.
+  bar to M1 on the shared edge column (``supply="frontside"``, the default),
+  which is fixed metal the routes must clear, or to a rail through the middle
+  of the cell (``"backside"``).
 * Split gates.  Stacked devices share their gate.  A tier with one device in
   a band ends under the other gate, inside a tier dummy (DUMMY_T/DUMMY_B).
 * Gate cuts inside the cell.  Slot 0's gate is cut just above band 0 and slot
@@ -40,7 +40,7 @@ WIDTH = 84
 GATES = (21, 63)
 SHEETS = (13, 31)
 VT_FLAVORS = ("lvt", "elvt", "ulvt", "svt", "hvt")
-SUPPLIES = ("backside", "frontside")
+SUPPLIES = ("frontside", "backside")  # the first is the default
 # Device model -> (tier, the rail its tier reaches, sheet layer, tier dummy).
 TIERS = {
     "nmos": ("top", "vss", "ACT_T", "DUMMY_T"),
@@ -56,14 +56,14 @@ SPACING = {
 }
 
 
-def bitcell_name(top_width, bottom_width, vt="lvt", supply="backside"):
+def bitcell_name(top_width, bottom_width, vt="lvt", supply="frontside"):
     """The name ``chipforge_cfet.cells.sram_6t_thin`` gives its hand-drawn cell."""
     fs = "fs_" if supply == "frontside" else ""
     return f"cfet_sram_6t_thin_{fs}n{top_width}p{bottom_width}_{vt}"
 
 
 def design_from_circuit(
-    circuit, settings, top_width, bottom_width, vt="lvt", supply="backside", name=None
+    circuit, settings, top_width, bottom_width, vt="lvt", supply="frontside", name=None
 ):
     """``gt2n_thin``'s design with the CFET's flavor: ``n_width``/``p_width``
     are the sheet widths of the top (NMOS) and bottom (PMOS) tiers.  The cell

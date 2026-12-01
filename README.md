@@ -335,8 +335,8 @@ result into arrays and runs its DRC and LVS decks on it.
 
 The [CFET thin 6T example](examples/cfet_thin/README.md) leaves the row for a
 two-band model on `BandRouter`: two gates wide, each gate cut between the
-bands, with VDD on a backside rail (84 × 240 nm) or on M1 (84 × 200 nm, 164 nm
-with 13 nm sheets) against the row cell's 210 × 120 nm. Run
+bands, with VDD on M1 (84 × 200 nm, 164 nm with 13 nm sheets) or on a backside
+rail (84 × 240 nm) against the row cell's 210 × 120 nm. Run
 `.venv/bin/python examples/cfet_thin/reproduce.py`; `chipforge_cfet` tiles and
 verifies the result with `--architecture thin`.
 
