@@ -69,8 +69,9 @@ def design_from_circuit(
     return {**design, "vt": vt, "name": name}
 
 
-class CfetThinProblem:
-    """Fixed two-gate, two-band CFET cell; routing is optimized."""
+class ThinDevices:
+    """The devices of a two-gate, two-band CFET cell: its flavor, where each
+    device sits and the nets that puts on the gates and source/drains."""
 
     def __init__(self, design):
         self.design = design
@@ -85,11 +86,84 @@ class CfetThinProblem:
             raise ValueError("GDS cell names must contain 1-32 ASCII characters")
         self.width = WIDTH
         self.io = {canonical_net(pin) for pin in design["io_pins"]}
+        self._placement()
+
+    def _placement(self):
+        self.devices = self.design["devices"]
+        self.gates, self.diffusion, self.active = {}, {}, set()
+        names = set()
+        for dev in self.devices:
+            band, slot = dev["band"], dev["slot"]
+            if (
+                type(band) is not int
+                or type(slot) is not int
+                or band not in (0, 1)
+                or slot not in (0, 1)
+                or type(dev["flip"]) is not bool
+            ):
+                raise ValueError("Illegal fixed-band placement")
+            if dev["model"] not in TIERS:
+                raise ValueError(f"Unsupported device model: {dev['model']}")
+            tier, rail = TIERS[dev["model"]][:2]
+            if dev["name"] in names or (band, slot, tier) in self.active:
+                raise ValueError("Overlapping or duplicated placement")
+            names.add(dev["name"])
+            self.active.add((band, slot, tier))
+            if dev["b"] != rail:
+                raise ValueError("Unsupported body connection")
+            if self.gates.setdefault((band, slot), dev["g"]) != dev["g"]:
+                raise ValueError("Stacked devices need one gate net")
+            left, right = (dev["s"], dev["d"]) if dev["flip"] else (dev["d"], dev["s"])
+            for x, net in ((42 * slot, left), (42 * (slot + 1), right)):
+                if self.diffusion.setdefault((band, tier, x), net) != net:
+                    raise ValueError("Adjacent devices disagree on shared diffusion")
+        if len(self.gates) != 4:
+            raise ValueError(
+                "Thin profile requires a device at both gates of each band"
+            )
+
+    def _columns(self):
+        """Tier -> net at each (band, x) source/drain column, checked: a tier
+        taps only its own rail, on a shared cell edge; stacked signals are one
+        net; a signal on a shared edge is a cell I/O."""
+        columns = defaultdict(dict)
+        for (band, tier, x), net in self.diffusion.items():
+            columns[band, x][tier] = net
+        for (_, x), nets in columns.items():
+            for tier, net in nets.items():
+                if net in RAILS.values() and (net != RAILS[tier] or x not in (0, 84)):
+                    raise ValueError(
+                        f"The {tier} tier taps {RAILS[tier]} only, on a shared cell edge"
+                    )
+            signals = {n for n in nets.values() if n not in RAILS.values()}
+            if len(signals) > 1:
+                raise ValueError("Stacked source/drains need one signal net")
+            if x in (0, 84) and not signals <= self.io:
+                # The mirrored neighbour shares this contact.
+                raise ValueError("A signal on a shared cell edge must be a cell I/O")
+        return dict(sorted(columns.items()))
+
+    def schematic(self):
+        pins = " ".join(canonical_net(pin) for pin in self.design["io_pins"])
+        lines = [f".subckt {self.name} {pins}"]
+        for dev in self.devices:
+            width = self.widths[TIERS[dev["model"]][0]]
+            lines.append(
+                f"{dev['name']} {dev['d']} {dev['g']} {dev['s']} {dev['b']} "
+                f"{dev['model']}_{self.vt} W={width / 1000:g}u L=0.014u M=1"
+            )
+        return "\n".join(lines + [f".ends {self.name}", ""])
+
+
+class CfetThinProblem(ThinDevices):
+    """Fixed two-gate, two-band CFET cell; routing is optimized."""
+
+    def __init__(self, design):
+        super().__init__(design)
         self._stack()
         self.frame, self.fixed, self.supply_pins = [], [], []
         self.terminals = defaultdict(list)
         self.intrinsic = []
-        self._placement()
         self._frame()
         self._gates()
         self._contacts()
@@ -135,40 +209,6 @@ class CfetThinProblem:
         """A frame shape given for band 0, drawn in band ``band``."""
         y0, y1 = self._span(band, low, high)
         return self._add(layer, x0, y0, x1, y1)
-
-    def _placement(self):
-        self.devices = self.design["devices"]
-        self.gates, self.diffusion, self.active = {}, {}, set()
-        names = set()
-        for dev in self.devices:
-            band, slot = dev["band"], dev["slot"]
-            if (
-                type(band) is not int
-                or type(slot) is not int
-                or band not in (0, 1)
-                or slot not in (0, 1)
-                or type(dev["flip"]) is not bool
-            ):
-                raise ValueError("Illegal fixed-band placement")
-            if dev["model"] not in TIERS:
-                raise ValueError(f"Unsupported device model: {dev['model']}")
-            tier, rail = TIERS[dev["model"]][:2]
-            if dev["name"] in names or (band, slot, tier) in self.active:
-                raise ValueError("Overlapping or duplicated placement")
-            names.add(dev["name"])
-            self.active.add((band, slot, tier))
-            if dev["b"] != rail:
-                raise ValueError("Unsupported body connection")
-            if self.gates.setdefault((band, slot), dev["g"]) != dev["g"]:
-                raise ValueError("Stacked devices need one gate net")
-            left, right = (dev["s"], dev["d"]) if dev["flip"] else (dev["d"], dev["s"])
-            for x, net in ((42 * slot, left), (42 * (slot + 1), right)):
-                if self.diffusion.setdefault((band, tier, x), net) != net:
-                    raise ValueError("Adjacent devices disagree on shared diffusion")
-        if len(self.gates) != 4:
-            raise ValueError(
-                "Thin profile requires a device at both gates of each band"
-            )
 
     def _frame(self):
         h = self.height
@@ -221,22 +261,9 @@ class CfetThinProblem:
 
     def _contacts(self):
         """One bar per tier and column: supply taps, and signal conductors."""
-        columns = defaultdict(dict)
-        for (band, tier, x), net in self.diffusion.items():
-            columns[band, x][tier] = net
         reach = self.strap + 6  # a bar run into the gap, to the strap track
-        for (band, x), nets in sorted(columns.items()):
-            for tier, net in nets.items():
-                if net in RAILS.values() and (net != RAILS[tier] or x not in (0, 84)):
-                    raise ValueError(
-                        f"The {tier} tier taps {RAILS[tier]} only, on a shared cell edge"
-                    )
+        for (band, x), nets in self._columns().items():
             signals = {t: n for t, n in nets.items() if n not in RAILS.values()}
-            if len(set(signals.values())) > 1:
-                raise ValueError("Stacked source/drains need one signal net")
-            if x in (0, 84) and not set(signals.values()) <= self.io:
-                # The mirrored neighbour shares this contact.
-                raise ValueError("A signal on a shared cell edge must be a cell I/O")
             sites = []
 
             def bar(layer, via, low, high):
@@ -432,14 +459,3 @@ class CfetThinProblem:
             "height_nm": self.height,
             **self.router.solve(seconds),
         }
-
-    def schematic(self):
-        pins = " ".join(canonical_net(pin) for pin in self.design["io_pins"])
-        lines = [f".subckt {self.name} {pins}"]
-        for dev in self.devices:
-            width = self.widths[TIERS[dev["model"]][0]]
-            lines.append(
-                f"{dev['name']} {dev['d']} {dev['g']} {dev['s']} {dev['b']} "
-                f"{dev['model']}_{self.vt} W={width / 1000:g}u L=0.014u M=1"
-            )
-        return "\n".join(lines + [f".ends {self.name}", ""])
