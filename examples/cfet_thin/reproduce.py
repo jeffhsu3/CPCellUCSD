@@ -20,7 +20,6 @@ sys.path.insert(0, str(ROOT))
 from cpcell.gds.gds_CFET_thin import export_thin
 from cpcell.tech.cfet_thin import (
     SHEETS,
-    SUPPLIES,
     VT_FLAVORS,
     CfetThinProblem,
     design_from_circuit,
@@ -33,7 +32,7 @@ FLAVOR = re.compile(
 )
 
 
-def load_design(flavor="n31p31_lvt", supply="frontside", netlist=None, name=None):
+def load_design(flavor="n31p31_lvt", netlist=None, name=None):
     """The design of ``reference.cdl`` (or ``netlist``, with the same device
     names) under ``constraints.json``: flavor ``n<top>p<bottom>_<vt>``, 13 or
     31 nm sheets per tier.  ``name`` replaces the bitcell's name."""
@@ -47,9 +46,7 @@ def load_design(flavor="n31p31_lvt", supply="frontside", netlist=None, name=None
     circuit = read_cdl_file(netlist or EXAMPLE / "reference.cdl")[0]
     settings = json.loads((EXAMPLE / "constraints.json").read_text())
     top, bottom, vt = match.groups()
-    return design_from_circuit(
-        circuit, settings, int(top), int(bottom), vt, supply, name
-    )
+    return design_from_circuit(circuit, settings, int(top), int(bottom), vt, name)
 
 
 def main(argv=None):
@@ -60,14 +57,6 @@ def main(argv=None):
         nargs="+",
         default=["n31p31_lvt", "n13p13_lvt"],
         help="n<top>p<bottom>_<vt>, sheets 13 or 31 nm",
-    )
-    parser.add_argument(
-        "--supplies",
-        nargs="+",
-        choices=SUPPLIES,
-        default=["frontside"],
-        help="VDD on M1 up the shared edge columns, or on a backside rail "
-        "through the cell (taller)",
     )
     parser.add_argument("--timeout", type=float, default=30)
     args = parser.parse_args(argv)
@@ -90,36 +79,33 @@ def main(argv=None):
         },
     }
     try:
-        for supply in dict.fromkeys(args.supplies):
-            for flavor in dict.fromkeys(args.flavors):
-                problem = CfetThinProblem(load_design(flavor, supply))
-                print(
-                    f"{problem.name}: routing the fixed two-band placement...",
-                    flush=True,
-                )
-                solution = problem.solve(args.timeout)
-                directory = output / problem.name
-                directory.mkdir(exist_ok=True)
-                (directory / "solution.json").write_text(
-                    json.dumps(solution, indent=2) + "\n"
-                )
-                (directory / "cpcell.cdl").write_text(problem.schematic())
-                export_thin(solution, directory / "cpcell.gds")
-                report["cells"][problem.name] = {
-                    "flavor": flavor,
-                    "supply": supply,
-                    "footprint_nm": [problem.width, problem.height],
-                    "gds": str(directory / "cpcell.gds"),
-                    "solver": {
-                        key: solution[key]
-                        for key in ("status", "objective", "wall_time")
-                    },
-                }
-                print(
-                    f"{problem.name}: {solution['status']}, "
-                    f"{problem.width} x {problem.height} nm",
-                    flush=True,
-                )
+        for flavor in dict.fromkeys(args.flavors):
+            problem = CfetThinProblem(load_design(flavor))
+            print(
+                f"{problem.name}: routing the fixed two-band placement...",
+                flush=True,
+            )
+            solution = problem.solve(args.timeout)
+            directory = output / problem.name
+            directory.mkdir(exist_ok=True)
+            (directory / "solution.json").write_text(
+                json.dumps(solution, indent=2) + "\n"
+            )
+            (directory / "cpcell.cdl").write_text(problem.schematic())
+            export_thin(solution, directory / "cpcell.gds")
+            report["cells"][problem.name] = {
+                "flavor": flavor,
+                "footprint_nm": [problem.width, problem.height],
+                "gds": str(directory / "cpcell.gds"),
+                "solver": {
+                    key: solution[key] for key in ("status", "objective", "wall_time")
+                },
+            }
+            print(
+                f"{problem.name}: {solution['status']}, "
+                f"{problem.width} x {problem.height} nm",
+                flush=True,
+            )
         report["status"] = "passed"
     except Exception as exc:
         report["status"] = "failed"

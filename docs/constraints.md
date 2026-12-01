@@ -223,7 +223,6 @@ with `name`, `net`, `side`, `layer` and `track`, and routes it with
 
 Gate cuts follow from the placement: between the bands where a gate's nets
 differ, and on the top or bottom edge for a gate net that is not a cell I/O.
-`supply` is `"frontside"` (the default: VDD on M1 up the shared edge columns,
-as fixed metal the routes must clear) or `"backside"` (VDD rail through the
-cell, 240 nm high). See the
+VSS is on the backside rails along the top and bottom edges; VDD is on M1 up
+the shared edge columns, fixed metal the routes must clear. See the
 [CFET thin 6T example](../examples/cfet_thin/README.md).

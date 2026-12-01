@@ -13,9 +13,8 @@ What the CFET changes from the planar ``gt2n_thin`` adapter:
   bar takes a VSDB, a deep via that must clear the top tier's sheets and bars.
   Stacked bars on one signal net are one conductor, joined by a VMERGE.  VSS
   drops from a top bar to the rail on the cell edge.  VDD rises from a bottom
-  bar to M1 on the shared edge column (``supply="frontside"``, the default),
-  which is fixed metal the routes must clear, or to a rail through the middle
-  of the cell (``"backside"``).
+  bar to M1 on the shared edge column, which is fixed metal the routes must
+  clear.
 * Split gates.  Stacked devices share their gate.  A tier with one device in
   a band ends under the other gate, inside a tier dummy (DUMMY_T/DUMMY_B).
 * Gate cuts inside the cell.  Slot 0's gate is cut just above band 0 and slot
@@ -40,14 +39,12 @@ WIDTH = 84
 GATES = (21, 63)
 SHEETS = (13, 31)
 VT_FLAVORS = ("lvt", "elvt", "ulvt", "svt", "hvt")
-SUPPLIES = ("frontside", "backside")  # the first is the default
 # Device model -> (tier, the rail its tier reaches, sheet layer, tier dummy).
 TIERS = {
     "nmos": ("top", "vss", "ACT_T", "DUMMY_T"),
     "pmos": ("bottom", "vdd", "ACT_B", "DUMMY_B"),
 }
 RAILS = {tier: rail for tier, rail, _, _ in TIERS.values()}
-RAIL_PITCH = 120  # BPR.2: 88 nm between 32 nm rails
 # Half-nm, as BandRouter measures: the deck's M0.3-5, M1.3-5 and V0.6.
 SPACING = {
     "M0": dict(horizontal=34, vertical=24, corner=30),
@@ -56,21 +53,20 @@ SPACING = {
 }
 
 
-def bitcell_name(top_width, bottom_width, vt="lvt", supply="frontside"):
+def bitcell_name(top_width, bottom_width, vt="lvt"):
     """The name ``chipforge_cfet.cells.sram_6t_thin`` gives its hand-drawn cell."""
-    fs = "fs_" if supply == "frontside" else ""
-    return f"cfet_sram_6t_thin_{fs}n{top_width}p{bottom_width}_{vt}"
+    return f"cfet_sram_6t_thin_n{top_width}p{bottom_width}_{vt}"
 
 
 def design_from_circuit(
-    circuit, settings, top_width, bottom_width, vt="lvt", supply="frontside", name=None
+    circuit, settings, top_width, bottom_width, vt="lvt", name=None
 ):
     """``gt2n_thin``'s design with the CFET's flavor: ``n_width``/``p_width``
     are the sheet widths of the top (NMOS) and bottom (PMOS) tiers.  The cell
-    is named ``name``, by default as the bitcell of that flavor and supply."""
+    is named ``name``, by default as the bitcell of that flavor."""
     design = gt2n_thin.design_from_circuit(circuit, settings, top_width, bottom_width)
-    name = name or bitcell_name(top_width, bottom_width, vt, supply)
-    return {**design, "vt": vt, "supply": supply, "name": name}
+    name = name or bitcell_name(top_width, bottom_width, vt)
+    return {**design, "vt": vt, "name": name}
 
 
 class CfetThinProblem:
@@ -81,11 +77,9 @@ class CfetThinProblem:
         self.widths = {"top": design["n_width"], "bottom": design["p_width"]}
         if any(type(w) is not int or w not in SHEETS for w in self.widths.values()):
             raise ValueError("Thin sheets must be 13 or 31 nm")
-        self.vt, self.supply = design["vt"], design["supply"]
+        self.vt = design["vt"]
         if self.vt not in VT_FLAVORS:
             raise ValueError(f"Unsupported CFET VT flavor: {self.vt}")
-        if self.supply not in SUPPLIES:
-            raise ValueError(f"Unsupported supply: {self.supply}")
         self.name = design["name"]
         if not self.name or len(self.name.encode("ascii")) > 32:
             raise ValueError("GDS cell names must contain 1-32 ASCII characters")
@@ -113,7 +107,6 @@ class CfetThinProblem:
         Over the band: 10 nm to the gate cut, the 10 nm cut, 1 nm so a gate
         contact does not touch it, then the strap track.  The straps of the
         two bands put their contacts in one column, 20 nm apart (SDCON.2).
-        A backside VDD rail through the middle needs 120 nm to each edge rail.
         """
         widest = max(self.widths.values())
         low = 26  # BPR half width 16 + ACT.BPR.1 10
@@ -125,10 +118,7 @@ class CfetThinProblem:
         self.bitline = low + widest / 2
         self.cut = (self.envelope[1] + 10, self.envelope[1] + 20)
         self.strap = self.cut[1] + 7
-        self.height = 2 * (self.strap + 6) + 20
-        if self.supply == "backside":
-            self.height = max(self.height, 2 * RAIL_PITCH)
-        h = self.height
+        self.height = h = 2 * (self.strap + 6) + 20
         self.rows = [0, self.bitline, self.strap, h - self.strap, h - self.bitline, h]
         self.xs, self.m1_xs = [0, 21, 42, 63, 84], [21, 42, 63]
 
@@ -208,8 +198,6 @@ class CfetThinProblem:
         if self.vt != "lvt":
             self._add(self.vt.upper(), 0, 0, 84, h)
         self.rails = [(0, "vss"), (h, "vss")]
-        if self.supply == "backside":
-            self.rails.insert(1, (h / 2, "vdd"))
         for y, _ in self.rails:
             self._add("BPR", 0, y - 16, 84, y + 16)
         self._add("BOUNDARY", 0, 0, 84, h)
@@ -232,8 +220,7 @@ class CfetThinProblem:
                 self._terminal(nets.pop(), [("VG", db.Region(polygon))], x)
 
     def _contacts(self):
-        """One bar per tier and column: rail taps, and signal conductors."""
-        h = self.height
+        """One bar per tier and column: supply taps, and signal conductors."""
         columns = defaultdict(dict)
         for (band, tier, x), net in self.diffusion.items():
             columns[band, x][tier] = net
@@ -269,9 +256,6 @@ class CfetThinProblem:
                 if nets["bottom"] != "vdd":
                     lone = x == 42 and "top" not in nets
                     bar("SDCON_B", "VSDB", low - 5, reach if lone else high + 5)
-                elif self.supply == "backside":
-                    bar("SDCON_B", None, low - 5, h / 2 - 5)
-                    self._band("VBPR", band, x - 8, h / 2 - 16, x + 8, h / 2 - 5)
                 else:
                     bar("SDCON_B", None, low - 5, reach)
                     self._vdd_column(
@@ -285,8 +269,8 @@ class CfetThinProblem:
                 self._terminal(next(iter(signals.values())), sites, 2 * x)
 
     def _vdd_column(self, x, track):
-        """Frontside VDD: a deep via, M0 landing and V0 on the bar, under an
-        M1 line up the shared edge column."""
+        """VDD: a deep via, M0 landing and V0 on the bar, under an M1 line up
+        the shared edge column."""
         self._add("VSDB", x - 6.5, track[0], x + 6.5, track[1])
         metal = [
             self._add("M0", x - 12, track[0], x + 12, track[1]),

@@ -18,7 +18,6 @@ from examples.cfet_thin.reproduce import EXAMPLE, load_design
 
 ROOT = Path(__file__).resolve().parents[1]
 SHEETS = ((31, 31), (13, 13), (31, 13), (13, 31))
-VARIANTS = [(n, p, supply) for supply in ("backside", "frontside") for n, p in SHEETS]
 
 
 def flavor(n, p, vt="lvt"):
@@ -28,8 +27,7 @@ def flavor(n, p, vt="lvt"):
 @pytest.fixture(scope="module")
 def solutions():
     return {
-        (n, p, supply): CfetThinProblem(load_design(flavor(n, p), supply)).solve()
-        for n, p, supply in VARIANTS
+        (n, p): CfetThinProblem(load_design(flavor(n, p))).solve() for n, p in SHEETS
     }
 
 
@@ -43,16 +41,15 @@ def export(solution, path):
     return layout, layout.cell(solution["design"]["name"])
 
 
-def test_all_variants_route_export_and_retain_boundary_pins(solutions, tmp_path):
-    for (n, p, supply), solution in solutions.items():
+def test_all_flavors_route_export_and_retain_boundary_pins(solutions, tmp_path):
+    for (n, p), solution in solutions.items():
         problem = CfetThinProblem(solution["design"])
-        fs = supply == "frontside"
         assert solution["status"] == "OPTIMAL"
-        # Three backside rails take two rail pitches; without the middle one
-        # the bands and the gap between them set the height.
-        height = 240 if not fs else 164 if (n, p) == (13, 13) else 200
+        # The bands, each as high as the wider tier's sheets, and the gap
+        # between them set the height.
+        height = 164 if (n, p) == (13, 13) else 200
         assert (solution["width_nm"], solution["height_nm"]) == (84, height)
-        assert problem.name == f"cfet_sram_6t_thin_{'fs_' if fs else ''}n{n}p{p}_lvt"
+        assert problem.name == f"cfet_sram_6t_thin_n{n}p{p}_lvt"
         filename = tmp_path / f"{problem.name}.gds"
         export(solution, filename)
         layout = db.Layout()
@@ -68,29 +65,28 @@ def test_all_variants_route_export_and_retain_boundary_pins(solutions, tmp_path)
         )
         assert (heights("ACT_T"), heights("ACT_B")) == ({2 * n}, {2 * p})
         wl = db.Region(db.Box(70, 0, 98, 2 * height))
-        vdd = db.Region()
-        if fs:  # VDD up both shared edge columns, clipped to the cell
-            vdd.insert(db.Box(0, 0, 14, 2 * height))
-            vdd.insert(db.Box(154, 0, 168, 2 * height))
+        vdd = db.Region()  # up both shared edge columns, clipped to the cell
+        vdd.insert(db.Box(0, 0, 14, 2 * height))
+        vdd.insert(db.Box(154, 0, 168, 2 * height))
         assert (region(layout, cell, "M1", 251) ^ (wl + vdd)).is_empty()
         bitlines = db.Region()
         for y in (problem.bitline, height - problem.bitline):
             bitlines.insert(db.Box(0, int(2 * y - 12), 168, int(2 * y + 12)))
         assert (region(layout, cell, "M0", 251) ^ bitlines).is_empty()
         rails = [box.bbox().center().y for box in region(layout, cell, "BPR").each()]
-        assert rails == ([0, 2 * height] if fs else [0, height, 2 * height])
+        assert rails == [0, 2 * height]  # VSS only
         counts = {
             layer: region(layout, cell, layer).count()
             for layer in ("VBPRT", "VBPR", "VSDB", "VMERGE", "VSD", "VG", "V0")
         }
         assert counts == {
             "VBPRT": 2,
-            "VBPR": 0 if fs else 2,
-            "VSDB": 2 if fs else 0,
+            "VBPR": 0,
+            "VSDB": 2,
             "VMERGE": 2,
             "VSD": 4,
             "VG": 4,
-            "V0": 4 if fs else 2,
+            "V0": 4,
         }
         assert len(solution["design"]["devices"]) == 6
         assert len(problem.intrinsic) == 8  # Shared gates and merged contacts.
@@ -170,30 +166,36 @@ def test_routes_are_the_solvers_and_stay_off_the_neighbours(solutions):
             assert len(nodes) == 1 and nodes <= strap
 
 
-def test_frontside_supply_is_fixed_metal_the_routes_must_clear():
-    back = CfetThinProblem(load_design(supply="backside"))
-    front = CfetThinProblem(load_design(supply="frontside"))
-    assert not back.fixed and not back.supply_pins
-    assert sorted(s.layer for s in front.fixed) == ["M0", "M0", "M1", "M1", "V0", "V0"]
-    assert [net for net, _ in front.supply_pins] == ["vdd", "vdd"]
-
-    def tracks(problem):
-        return {
-            (s.box[0] + s.box[2]) // 2
-            for edge in problem.edges
-            for s in edge.shapes
-            if s.layer == "M1"
-        }
-
-    # VDD on M1 up the edge columns takes the tracks beside them.
-    assert (tracks(back), tracks(front)) == ({42, 84, 126}, {84})
-    assert len(front.edges) < len(back.edges)
+def test_vdd_is_fixed_metal_the_routes_must_clear():
+    problem = CfetThinProblem(load_design())
+    assert sorted(s.layer for s in problem.fixed) == [
+        "M0",
+        "M0",
+        "M1",
+        "M1",
+        "V0",
+        "V0",
+    ]
+    assert [net for net, _ in problem.supply_pins] == ["vdd", "vdd"]
+    assert [(s.box[0], s.box[2]) for _, s in problem.supply_pins] == [
+        (154, 182),
+        (-14, 14),
+    ]
+    # VDD on M1 up the edge columns takes the tracks beside them (x = 21 and
+    # 63 nm): the routes are offered the one at x = 42 nm only.
+    tracks = {
+        (s.box[0] + s.box[2]) // 2
+        for edge in problem.edges
+        for s in edge.shapes
+        if s.layer == "M1"
+    }
+    assert tracks == {84}
 
 
 def test_corrupt_solution_rejected_before_overwriting(solutions, tmp_path):
     path = tmp_path / "preserved.gds"
     path.write_bytes(b"previous result")
-    solution = deepcopy(solutions[31, 31, "backside"])
+    solution = deepcopy(solutions[31, 31])
     problem = CfetThinProblem(solution["design"])
     # Remove a selected intrinsic contact: a missing connection cannot export.
     index = next(
@@ -204,12 +206,12 @@ def test_corrupt_solution_rejected_before_overwriting(solutions, tmp_path):
     del solution["routes"][index]
     with pytest.raises(ValueError, match="Disconnected route"):
         export_thin(solution, path)
-    solution = deepcopy(solutions[31, 31, "backside"])
+    solution = deepcopy(solutions[31, 31])
     solution["height_nm"] += 1
     with pytest.raises(ValueError, match="dimensions"):
         export_thin(solution, path)
     # A solution of the planar thin profile is not one of this one.
-    solution = dict(solutions[31, 31, "backside"], format="cpcell.fixed_bands.v1")
+    solution = dict(solutions[31, 31], format="cpcell.fixed_bands.v1")
     with pytest.raises(ValueError, match="CFET two-band"):
         export_thin(solution, path)
     assert path.read_bytes() == b"previous result"
@@ -250,7 +252,6 @@ def test_placement_and_electrical_constraints_are_enforced():
     broken("Invalid M1 port track", lambda bad: bad["ports"][0].update(track=True))
     broken("signal I/O net", lambda bad: bad["ports"][0].update(net="Q"))
     broken("13 or 31", lambda bad: bad.update(n_width=20))
-    broken("Unsupported supply", lambda bad: bad.update(supply="topside"))
     broken("VT flavor", lambda bad: bad.update(vt="rvt"))
     broken("1-32 ASCII", lambda bad: bad.update(name="x" * 33))
 
@@ -262,29 +263,22 @@ def test_pmos_access_devices_split_the_gate_in_the_top_tier(tmp_path):
     netlist, changed = re.subn(r"(MPG\w .*) VSS nmos", r"\1 VDD pmos", netlist)
     assert changed == 2
     (tmp_path / "pg.cdl").write_text(netlist)
-    for supply in ("backside", "frontside"):
-        design = load_design("n31p13_lvt", supply, tmp_path / "pg.cdl", f"pg_{supply}")
-        problem = CfetThinProblem(design)
-        solution = problem.solve()
-        assert solution["status"] == "OPTIMAL"
-        assert sorted(s.box[0] for s in problem.frame if s.layer == "DUMMY_T") == [
-            28,
-            112,
-        ]
-        assert not [s for s in problem.frame if s.layer == "DUMMY_B"]
-        layout, cell = export(solution, tmp_path / f"{supply}.gds")
-        assert cell.name == f"pg_{supply}"
-        vias = {
-            layer: sorted(
-                b.bbox().center().x for b in region(layout, cell, layer).each()
-            )
-            for layer in ("VSD", "VSDB")
-        }
-        # Storage nodes from the top bar at x = 42; bitlines, and frontside
-        # VDD, through deep vias on the edges.
-        assert vias["VSD"] == [84, 84]
-        assert vias["VSDB"] == ([0, 0, 168, 168] if supply == "frontside" else [0, 168])
-        assert problem.schematic().count("pmos_lvt W=0.013u") == 4
+    problem = CfetThinProblem(load_design("n31p13_lvt", tmp_path / "pg.cdl", "pg"))
+    solution = problem.solve()
+    assert solution["status"] == "OPTIMAL"
+    assert sorted(s.box[0] for s in problem.frame if s.layer == "DUMMY_T") == [28, 112]
+    assert not [s for s in problem.frame if s.layer == "DUMMY_B"]
+    layout, cell = export(solution, tmp_path / "pg.gds")
+    assert cell.name == "pg"
+    vias = {
+        layer: sorted(b.bbox().center().x for b in region(layout, cell, layer).each())
+        for layer in ("VSD", "VSDB")
+    }
+    # Storage nodes from the top bar at x = 42; bitlines and VDD through deep
+    # vias on the edges.
+    assert vias["VSD"] == [84, 84]
+    assert vias["VSDB"] == [0, 0, 168, 168]
+    assert problem.schematic().count("pmos_lvt W=0.013u") == 4
 
 
 def reproduce(tmp_path, *arguments):
@@ -311,24 +305,22 @@ def reproduce(tmp_path, *arguments):
     return report["cells"]
 
 
-def test_cli_works_outside_repo_and_defaults_to_frontside_vdd(tmp_path):
+def test_cli_works_outside_repo_with_31_and_13_nm_sheets_by_default(tmp_path):
     cells = reproduce(tmp_path)
     assert {name: cell["footprint_nm"] for name, cell in cells.items()} == {
-        "cfet_sram_6t_thin_fs_n31p31_lvt": [84, 200],
-        "cfet_sram_6t_thin_fs_n13p13_lvt": [84, 164],
+        "cfet_sram_6t_thin_n31p31_lvt": [84, 200],
+        "cfet_sram_6t_thin_n13p13_lvt": [84, 164],
     }
-    assert load_design()["supply"] == "frontside"
 
 
-def test_cli_selects_flavors_and_supplies(tmp_path):
-    cells = reproduce(
-        tmp_path, "--flavors", "n31p13_svt", "--supplies", "backside", "frontside"
-    )
+def test_cli_selects_flavors(tmp_path):
+    cells = reproduce(tmp_path, "--flavors", "n31p13_svt", "n13p31_lvt")
     assert {name: cell["footprint_nm"] for name, cell in cells.items()} == {
-        "cfet_sram_6t_thin_n31p13_svt": [84, 240],
-        "cfet_sram_6t_thin_fs_n31p13_svt": [84, 200],
+        "cfet_sram_6t_thin_n31p13_svt": [84, 200],
+        "cfet_sram_6t_thin_n13p31_lvt": [84, 200],
     }
     for name, cell in cells.items():
         layout = db.Layout()
         layout.read(cell["gds"])
-        assert not region(layout, layout.cell(name), "SVT").is_empty()
+        marked = not region(layout, layout.cell(name), "SVT").is_empty()
+        assert marked == name.endswith("_svt")
